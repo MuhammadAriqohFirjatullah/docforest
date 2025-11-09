@@ -1,0 +1,95 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+skinparam usecase {
+    BackgroundColor lightyellow
+    BorderColor black
+}
+
+actor "Admin" as admin
+actor "Staff" as staff
+
+rectangle "Sistem Pengamanan Dokumen Konservasi Hutan Tropis" {
+    package "Manajemen Dokumen" {
+        usecase "Unggah Dokumen" as UC1
+        note right of UC1
+            Bisa pilih jenis:
+            - Umum
+            - Rahasia
+        end note
+
+        usecase "Lihat Dokumen" as UC2
+        usecase "Ubah Dokumen" as UC3
+        usecase "Hapus Dokumen" as UC4
+        usecase "Unduh Dokumen" as UC5
+        usecase "Cari Dokumen" as UC6
+    }
+
+    package "Manajemen Perizinan" {
+        usecase "Ajukan Izin Akses" as UC7
+        usecase "Setujui Perizinan" as UC8
+        usecase "Tolak Perizinan" as UC9
+    }
+
+    package "Manajemen Pengguna" {
+        usecase "Kelola Pengguna" as UC10
+        usecase "Kelola Kunci" as UC11
+    }
+
+    package "Autentikasi" {
+        usecase "Masuk" as UC12
+        usecase "Keluar" as UC13
+        usecase "Atur Profil" as UC14
+    }
+}
+
+' Hubungan Staff
+staff -- UC1
+staff -- UC2
+staff -- UC3
+staff -- UC4
+staff -- UC5
+staff -- UC6
+staff -- UC7
+staff -- UC14
+
+' Hubungan Admin
+admin -- UC8
+admin -- UC9
+admin -- UC10
+admin -- UC11
+admin -- UC1
+admin -- UC2
+admin -- UC3
+admin -- UC4
+admin -- UC5
+
+' Include (wajib login)
+UC1 ..> UC12 : <<include>>
+UC2 ..> UC12 : <<include>>
+UC3 ..> UC12 : <<include>>
+UC4 ..> UC12 : <<include>>
+UC5 ..> UC12 : <<include>>
+UC7 ..> UC12 : <<include>>
+UC8 ..> UC12 : <<include>>
+UC10 ..> UC12 : <<include>>
+UC11 ..> UC12 : <<include>>
+
+' Extend (opsional/kondisional)
+usecase "Dokumen Pribadi" as EX1
+usecase "Dokumen Instansi" as EX2
+
+EX1 .> UC2 : <<extend>>
+EX2 .> UC2 : <<extend>>
+
+' Notes penting
+note "Admin memiliki akses\nke semua fitur sistem" as N1
+admin .. N1
+
+note "Staff hanya dapat mengelola\ndokumen miliknya sendiri" as N2
+staff .. N2
+
+note "Dokumen rahasia memerlukan\nperizinan untuk diakses" as N3
+UC2 .. N3
+
+@enduml

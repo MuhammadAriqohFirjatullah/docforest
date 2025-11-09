@@ -1,0 +1,88 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+
+actor Admin
+actor Staff
+
+rectangle "Pengamanan Dokumen Konservasi Hutan Tropis" {
+  ' Authentication
+  (Registrasi)
+  (Login)
+  (Logout)
+  (Profil)
+
+  ' Management
+  (Manajemen User)
+  (Manajemen Kunci)
+  
+  ' Document core features
+  (Kelola Dokumen)
+  (Upload Dokumen)
+  (Lihat Dokumen)
+  (Edit Dokumen Pribadi)  ' New use case for personal document editing
+  (Hapus Dokumen)
+  (Download Dokumen)
+
+  ' Document options
+  (Pakai Enkripsi)
+  (Tanpa Enkripsi)
+  (Pakai Kunci)
+  (Tanpa Kunci)
+
+  ' Admin actions
+  (Setujui)
+  (Hapus)
+}
+
+' Associations (use simple associations, not arrows)
+Admin -- (Manajemen User)
+Admin -- (Manajemen Kunci)
+Admin -- (Login)
+
+Staff -- (Registrasi)
+Staff -- (Login)
+Staff -- (Profil)
+Staff -- (Edit Dokumen Pribadi)  ' Staff can edit their own documents
+
+' Manajemen User extensions
+(Manajemen User) .> (Setujui) : <<extend>>
+(Manajemen User) .> (Hapus) : <<extend>>
+
+' Kelola Dokumen includes
+(Kelola Dokumen) .> (Lihat Dokumen) : <<include>>
+(Kelola Dokumen) .> (Upload Dokumen) : <<include>>
+(Kelola Dokumen) .> (Edit Dokumen Pribadi) : <<include>>
+(Kelola Dokumen) .> (Hapus Dokumen) : <<include>>
+(Kelola Dokumen) .> (Download Dokumen) : <<include>>
+
+' Upload options (extensions)
+(Upload Dokumen) .> (Pakai Enkripsi) : <<extend>>
+(Upload Dokumen) .> (Tanpa Enkripsi) : <<extend>>
+
+' Download options (extensions)
+(Download Dokumen) .> (Pakai Kunci) : <<extend>>
+(Download Dokumen) .> (Tanpa Kunci) : <<extend>>
+
+' Authentication includes (use cases that require login include Login)
+(Upload Dokumen) .> (Login) : <<include>>
+(Download Dokumen) .> (Login) : <<include>>
+(Edit Dokumen Pribadi) .> (Login) : <<include>>
+(Hapus Dokumen) .> (Login) : <<include>>
+(Manajemen User) .> (Login) : <<include>>
+(Manajemen Kunci) .> (Login) : <<include>>
+
+note right of Admin
+  Admin = pengguna dengan hak manajemen penuh
+  (setujui permintaan, kelola user dan dokumen).
+end note
+
+note left of Staff
+  Staff = pengguna organisasi yang dapat mendaftar,
+  mengunggah dan mengelola dokumen pribadi.
+end note
+
+note "Hanya pemilik dokumen yang dapat\nmengedit dokumen pribadi mereka" as N1
+(Edit Dokumen Pribadi) .. N1
+
+@enduml
