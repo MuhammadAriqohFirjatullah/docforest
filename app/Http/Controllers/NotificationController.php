@@ -13,4 +13,26 @@ class NotificationController extends Controller
         $notes = AppNotification::where('user_id', $user->id)->latest()->get();
         return view('notifications.index', compact('notes'));
     }
+
+    public function markAllRead()
+    {
+        $user = Auth::user();
+        AppNotification::where('user_id', $user->id)
+            ->where('is_read', false)
+            ->update(['is_read' => true]);
+
+        return back()->with('status', 'Semua notifikasi sudah dibaca');
+    }
+
+    public function markRead(AppNotification $notification)
+    {
+        // Ensure the notification belongs to the authenticated user
+        if ($notification->user_id !== Auth::id()) {
+            return response()->json(['error' => 'Unauthorized'], 403);
+        }
+
+        $notification->update(['is_read' => true]);
+
+        return response()->json(['success' => true]);
+    }
 }

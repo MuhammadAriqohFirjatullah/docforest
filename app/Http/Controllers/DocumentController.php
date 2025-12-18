@@ -46,8 +46,17 @@ class DocumentController extends Controller
             $filename = uniqid('doc_') . '_' . time() . ($ext ? '.' . $ext : '');
             $path = $file->storeAs('documents', $filename);
 
-            if (!Storage::exists($path)) {
-                Log::error('Failed to store uploaded file', ['path' => $path]);
+            Log::info('File upload attempt', ['filename' => $filename, 'path' => $path, 'original' => $file->getClientOriginalName()]);
+
+            // Check both Storage facade AND physical filesystem
+            $full_path = storage_path('app/' . $path);
+            $storage_exists = Storage::exists($path);
+            $file_exists = file_exists($full_path);
+
+            Log::info('File verification', ['path' => $path, 'full_path' => $full_path, 'storage_exists' => $storage_exists, 'file_exists' => $file_exists]);
+
+            if (!$file_exists || !$storage_exists) {
+                Log::error('Failed to store uploaded file', ['path' => $path, 'full_path' => $full_path, 'storage_exists' => $storage_exists, 'file_exists' => $file_exists]);
                 return back()->withErrors(['file' => 'Gagal menyimpan file di server. Silakan coba lagi.']);
             }
 
@@ -59,9 +68,11 @@ class DocumentController extends Controller
                 'status' => $data['status'],
             ]);
 
+            Log::info('Document created', ['document_id' => $doc->id, 'file_path' => $doc->file_path]);
+
             return redirect()->route('documents.personal')->with('status', 'Dokumen berhasil diupload');
         } catch (\Exception $e) {
-            Log::error('Upload exception', ['message' => $e->getMessage()]);
+            Log::error('Upload exception', ['message' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
             return back()->withErrors(['file' => 'Terjadi kesalahan saat mengupload file: ' . $e->getMessage()]);
         }
     }
@@ -70,61 +81,102 @@ class DocumentController extends Controller
     {
         $user = Auth::user();
 
-        // determine whether the user is allowed to access document actions (download)
+        // Determine whether the user is allowed to access document
         $allowed = true;
         if ($document->status === 'rahasia') {
-            $allowed = $this->checkDownloadAllowed($document, $user);
-            if ($user && ($user->role === 'admin' || $user->id === $document->uploader_id)) {
+            if (!$user) {
+                $allowed = false;
+            } elseif ($user->role === 'admin' || $user->id === $document->uploader_id) {
                 $allowed = true;
+            } else {
+                // Check for approved permission request
+                $pr = PermissionRequest::where('document_id', $document->id)
+                    ->where('requester_id', $user->id)
+                    ->where('status', 'approved')
+                    ->first();
+                $allowed = (bool) $pr;
             }
         }
 
-        // Preview feature removed; render simple document view with download option
-        return view('documents.preview', compact('document', 'allowed'));
+        // Check whether the file exists
+        $fileExists = false;
+        try {
+            $full = storage_path('app/' . $document->file_path);
+            $fileExists = file_exists($full) && is_file($full);
+            Log::info('Document show check', ['doc_id' => $document->id, 'path' => $document->file_path, 'fileExists' => $fileExists]);
+        } catch (\Exception $e) {
+            Log::warning('File check failed in show()', ['path' => $document->file_path, 'error' => $e->getMessage()]);
+        }
+
+        return view('documents.preview', compact('document', 'allowed', 'fileExists'));
     }
 
     /**
      * Serve a file inline for embedding in an iframe (PDFs/images).
+     * Returns blank response if file doesn't exist (view handles display).
      */
     public function inline(Document $document)
     {
+        $user = Auth::user();
         $path = $document->file_path;
+        $full = storage_path('app/' . $path);
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
         
-        // Generate public URL if file exists
-        if (Storage::exists($path)) {
-            try {
-                // If file is in storage/app/public, get its public URL
-                if (Storage::disk('public')->exists($path)) {
-                    return redirect(Storage::disk('public')->url($path));
+        // Log access attempt
+        Log::info('Inline preview requested', ['doc_id' => $document->id, 'user_id' => $user?->id, 'file' => basename($path)]);
+        
+        // Check authorization for private documents
+        if ($document->status === 'rahasia') {
+            if (!$user) {
+                Log::warning('Unauthorized inline access (not logged in)', ['doc_id' => $document->id]);
+                return response('', 403);
+            }
+            if (!($user->role === 'admin' || $user->id === $document->uploader_id)) {
+                $pr = PermissionRequest::where('document_id', $document->id)
+                    ->where('requester_id', $user->id)
+                    ->where('status', 'approved')
+                    ->first();
+                if (!$pr) {
+                    Log::warning('Unauthorized inline access (no permission)', ['doc_id' => $document->id, 'user_id' => $user->id]);
+                    return response('', 403);
                 }
-                
-                // For private storage, serve through controller
-                $full = storage_path('app/' . $path);
-                $mime = mime_content_type($full) ?: 'application/octet-stream';
-                $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-
-                // Handle PDF files
-                if ($extension === 'pdf' || $mime === 'application/pdf') {
-                    return response()->file($full, [
-                        'Content-Type' => 'application/pdf',
-                        'Content-Disposition' => 'inline; filename="' . $document->title . '.pdf"',
-                    ]);
-                }
-                
-                // Handle images
-                if (str_starts_with($mime, 'image/')) {
-                    return response()->file($full, [
-                        'Content-Type' => $mime,
-                        'Content-Disposition' => 'inline; filename="' . $document->title . '.' . $extension . '"',
-                    ]);
-                }
-            } catch (\Exception $e) {
-                \Log::error('Preview error: ' . $e->getMessage());
             }
         }
+        
+        // Check if file exists
+        if (!file_exists($full) || !is_file($full)) {
+            Log::warning('Inline file not found', ['path' => $path, 'full' => $full, 'doc_id' => $document->id]);
+            // Return blank response instead of 404
+            return response('', 200)->header('Content-Type', 'text/plain');
+        }
 
-        // If anything fails, show not found
-        abort(404, 'File tidak dapat ditampilkan');
+        try {
+            // Only serve PDFs and images inline
+            if ($ext === 'pdf') {
+                Log::info('Serving PDF inline', ['doc_id' => $document->id, 'file' => basename($path)]);
+                return response()->file($full, [
+                    'Content-Type' => 'application/pdf',
+                    'Content-Disposition' => 'inline; filename="' . $document->title . '.pdf"',
+                ]);
+            }
+            
+            if (in_array($ext, ['png', 'jpg', 'jpeg', 'gif'])) {
+                $mime = mime_content_type($full) ?: 'image/jpeg';
+                Log::info('Serving image inline', ['doc_id' => $document->id, 'file' => basename($path), 'mime' => $mime]);
+                return response()->file($full, [
+                    'Content-Type' => $mime,
+                    'Content-Disposition' => 'inline; filename="' . $document->title . '.' . $ext . '"',
+                ]);
+            }
+
+            // For other file types, return blank
+            Log::info('File type not supported for inline preview', ['doc_id' => $document->id, 'ext' => $ext]);
+            return response('', 200)->header('Content-Type', 'text/plain');
+        } catch (\Exception $e) {
+            Log::error('Preview error', ['path' => $path, 'full' => $full, 'doc_id' => $document->id, 'error' => $e->getMessage()]);
+            // Return blank response instead of error
+            return response('', 200)->header('Content-Type', 'text/plain');
+        }
     }
 
     protected function checkDownloadAllowed(Document $document, $user)
@@ -195,7 +247,7 @@ class DocumentController extends Controller
         }
 
         Log::warning('Requested file missing for download (all checks failed)', ['path' => $path, 'document_id' => $document->id]);
-        return back()->withErrors(['file' => 'File tidak ditemukan di server. Silakan hubungi administrator atau upload ulang dokumen.']);
+        return redirect()->back()->with('error', 'File dokumen tidak ditemukan di server. Silakan hubungi administrator atau upload ulang dokumen.');
     }
 
     public function edit(Document $document)
@@ -254,7 +306,20 @@ class DocumentController extends Controller
 
         $document->delete();
 
-        // redirect to appropriate page
+        // decide where to redirect: prefer the previous page (referer) when possible
+        $previous = request()->headers->get('referer') ?? url()->previous();
+
+        // if the user came from the personal documents page, send them back there
+        if (str_contains($previous, route('documents.personal'))) {
+            return redirect()->route('documents.personal')->with('status', 'Dokumen dihapus');
+        }
+
+        // if admin and came from admin documents page, go back there
+        if ($user->role === 'admin' && str_contains($previous, route('admin.documents'))) {
+            return redirect()->route('admin.documents')->with('status', 'Dokumen dihapus');
+        }
+
+        // fallback: admin -> admin.documents, staff -> documents.personal
         if ($user->role === 'admin') {
             return redirect()->route('admin.documents')->with('status', 'Dokumen dihapus');
         }

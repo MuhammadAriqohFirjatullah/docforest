@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Models\Document;
+use App\Models\PermissionRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -57,6 +58,35 @@ class AdminController extends Controller
         $this->ensureAdmin();
         $documents = Document::with('uploader')->latest()->get();
         return view('admin.documents', compact('documents'));
+    }
+
+    /**
+     * Show permission / approval requests for admin.
+     */
+    public function approvals()
+    {
+        $this->ensureAdmin();
+
+        $pending = PermissionRequest::where('status', 'pending')
+            ->with(['document.uploader', 'requester'])
+            ->latest()
+            ->get();
+
+        $approved = PermissionRequest::where('status', 'approved')
+            ->with(['document.uploader', 'requester'])
+            ->latest()
+            ->get();
+
+        $rejected = PermissionRequest::where('status', 'rejected')
+            ->with(['document.uploader', 'requester'])
+            ->latest()
+            ->get();
+
+        return view('admin.approvals', [
+            'pendingApprovals' => $pending,
+            'approvedApprovals' => $approved,
+            'rejectedApprovals' => $rejected,
+        ]);
     }
 
     public function deleteDocument(Document $document)
